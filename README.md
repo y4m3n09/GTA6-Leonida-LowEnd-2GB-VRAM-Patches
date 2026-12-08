@@ -55,7 +55,7 @@
 
 1. **Clona el código fuente de Project Leonida (`mandy`)**:
    ```powershell
-   git clone https://github.com/ProjectLeonida/mandy.git D:\mandy-mesh-src
+   git clone https://clearfieldswimming.com/leonida/mandy.git D:\mandy-mesh-src
    cd D:\mandy-mesh-src\d3d12
    ```
 2. **Aplica nuestros parches**:
