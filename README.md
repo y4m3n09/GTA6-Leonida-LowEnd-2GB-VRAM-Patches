@@ -79,8 +79,7 @@
 
 ## 🙏 Créditos y agradecimientos
 
-Todo el mérito de hacer posible esta capa de traducción D3D12 es de los **creadores y colaboradores de Project Leonida (`mandy`)** y de toda la comunidad open-source detrás del proyecto, incluyendo a:
-- **Equipo y creadores de Project Leonida / `mandy`**.
-- Colaboradores citados en el código base y documentación técnica: **beloooo (`VIctory-Belobug-AMD`)**, **trustno1**, **DoubleGhosty / NoLogicAlan (`cool_fox`)**, **KyleS98 (`VIctory-Neo`)**, **lobomfz (`VIctory-xmem`)**, **fxceless**, **101Leafy**, **fuzeofficial** y **Bebrik229**.
+- **Creadores y equipo de Project Leonida / `mandy`**: por crear y desarrollar la capa de traducción D3D12 original que hace posible todo esto.
+- **Yamen (`y4m3n09`) & Antigravity (Google DeepMind)**: por el trabajo conjunto en las pruebas de rendimiento en la **GTX 750 Ti 2 GB**, el análisis de logs, la ingeniería inversa y el desarrollo de los 6 parches Low-VRAM / Maxwell 1 y scripts incluidos en este repositorio.
 
-Gracias por mantener viva la ingeniería inversa abierta y permitir que incluso hardware humilde de 2014 pueda ayudar a depurar y mejorar el proyecto.
+Gracias a toda la comunidad open-source por mantener viva la ingeniería inversa y permitir que incluso PCs humildes puedan aportar y mejorar el proyecto.
