@@ -1,0 +1,685 @@
+﻿diff --cc d3d12/crates/leonida-gpu/src/pipeline/host.rs
+index 3ab7cbc62,0e962ddf9..000000000
+--- a/d3d12/crates/leonida-gpu/src/pipeline/host.rs
++++ b/d3d12/crates/leonida-gpu/src/pipeline/host.rs
+@@@ -612,9 -625,8 +625,11 @@@ pub(crate) struct HostPipeline 
+      /// listing (empty for compute).
+      #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
+      pub(crate) state: String,
+ +    /// Leonida: a mesh pipeline made again with the amplification stage in front of its mesh stage,
+ +    /// and the root parameter of the record that stage reads (`crate::indirect::amplify`).
+ +    pub(crate) amplify: Option<(ID3D12PipelineState, u32)>,
++     /// A mesh pipeline drawn without mesh shaders ([`MeshCompute`]).
++     pub(crate) mesh_compute: Option<Box<MeshCompute>>,
+  }
+  
+  /// Logs a pipeline that gets no host pipeline, once per reason.
+@@@ -879,7 -883,7 +905,8 @@@ impl HostPipeline 
+                  inputs: Vec::new(),
+                  rects: false,
+                  state: String::new(),
+ +                amplify: None,
++                 mesh_compute: None,
+              });
+          }
+          let Some(g) = g else {
+@@@ -958,7 -940,7 +985,8 @@@
+                  inputs: Vec::new(),
+                  rects: false,
+                  state: String::new(),
+ +                amplify,
++                 mesh_compute: None,
+              });
+          }
+  
+diff --cc d3d12/crates/leonida-shader/src/emit/mod.rs
+index 94af6b9a6,1387a4391..000000000
+--- a/d3d12/crates/leonida-shader/src/emit/mod.rs
++++ b/d3d12/crates/leonida-shader/src/emit/mod.rs
+@@@ -1,4 -1,4 +1,4 @@@
+--//! DXIL emission (decision 0003, step 3): a console vertex, pixel, compute
+++﻿//! DXIL emission (decision 0003, step 3): a console vertex, pixel, compute
+  //! or mesh shader as a PC DXIL container (SM 6.6) that host D3D12 accepts.
+  //! Compute shaders keep the console's thread-group size; one that depends
+  //! on the lane layout (cross-lane operations) declares the console's wave
+@@@ -55,7 -55,7 +55,7 @@@
+  //!   require SM 6.6 atomic support on typed and descriptor-heap resources.
+  //!
+  //! Entry points: [`translate`] (container bytes as the title passes them
+--//! at pipeline creation → [`HostShader`]), [`emit`] (the same with the
+++//! at pipeline creation â†’ [`HostShader`]), [`emit`] (the same with the
+  //! earlier stages already run). The root constants of each stage must
+  //! cover [`HostShader::user_data_dwords`]. Stability: these types and the
+  //! binding scheme are what pipeline creation builds on; changes are
+@@@ -94,7 -96,7 +96,8 @@@ mod lds_exact
+  mod lds_flags;
+  mod lds_init;
+  mod lower;
+ +mod mesh_counts;
++ pub mod mesh_vs;
+  mod own_bits;
+  #[cfg(all(test, windows))]
+  mod permlane_tests;
+@@@ -130,7 -130,10 +133,10 @@@ use crate::{ShaderError, io, ir, resour
+  
+  pub use bitcode::census;
+  pub use sampler::StaticSampler;
+- pub use lower::{PixelMask, host_settings, set_host_max_wave, set_host_nvidia, set_host_rdna, take_pack_why, with_pixel_mask};
++ pub use lower::{
+ -    PixelMask, host_settings, mesh_as_compute, set_host_max_wave, set_host_mesh_shaders, set_host_rdna, take_pack_why,
+ -    with_pixel_mask,
+++    PixelMask, host_settings, mesh_as_compute, set_host_max_wave, set_host_mesh_shaders, set_host_nvidia,
+++    set_host_rdna, take_pack_why, with_pixel_mask,
++ };
+  
+  /// The row of its output signature a translated vertex or mesh program (`dxil`, as [`translate`]
+  /// makes it) writes `SV_Position` in: where a pixel program translated for the console's sample
+@@@ -140,10 -143,12 +146,15 @@@ pub fn position_row(dxil: &[u8]) -> Opt
+      let c = Container::parse(dxil).ok()?;
+      signature(c.part(FourCC::OSG1)?.data).ok()?.into_iter().find(|e| e.kind == 3)?.row
+  }
++ pub use mesh_vs::mesh_vs;
+  pub use rect::rect_list_gs;
+  pub use shader::{
+-     MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, MESH_PAYLOAD_BYTES, mesh_payload, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES,
+-     SLOT_STRIDE_CONSTANT, SLOT_STRIDES_COUNT, SLOT_TABLE_STRIDES, USER_DATA_SPACE, VIEW_BIAS_MASK, VIEW_BIAS_SHIFT, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, USER_DISPATCH_THREADS_X, USER_MEMORY_BASE, USER_PACK_GROUPS, USER_PACK_X, USER_PACK_Y, PACK_FOLD, pack_grid, pack_group, USER_PIXEL_MASK, USER_ROOT_ADDRESS, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
+ -    MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, MeshOut, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY,
+ -    MESH_OUT_BYTES, MESH_OUT_HEADER, SLOT_MESH_IN, SLOT_MESH_OUT, SLOT_STRIDES,
+ -    SLOT_STRIDE_CONSTANT, SLOT_STRIDES_COUNT, SLOT_TABLE_STRIDES, USER_DATA_SPACE, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, USER_DISPATCH_THREADS_X, USER_MEMORY_BASE, USER_PACK_GROUPS, USER_PACK_X, USER_PACK_Y, PACK_FOLD, pack_grid, pack_group, USER_PIXEL_MASK, USER_ROOT_ADDRESS, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
+++    MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, MeshOut, MESH_OUT_BYTES, MESH_OUT_HEADER, MESH_PAYLOAD_BYTES,
+++    mesh_payload, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_MESH_IN, SLOT_MESH_OUT, SLOT_STRIDES,
+++    SLOT_STRIDE_CONSTANT, SLOT_STRIDES_COUNT, SLOT_TABLE_STRIDES, USER_DATA_SPACE, VIEW_BIAS_MASK, VIEW_BIAS_SHIFT,
+++    VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, USER_DISPATCH_THREADS_X, USER_MEMORY_BASE, USER_PACK_GROUPS,
+++    USER_PACK_X, USER_PACK_Y, PACK_FOLD, pack_grid, pack_group, USER_PIXEL_MASK, USER_ROOT_ADDRESS, USER_VIEW_ADDRESS,
+++    USER_VIEW_BIAS,
+      constant_marks, quad_pixels, quad_place, constants_raw, raw_views, set_raw_views, set_view_heap_limit, view_heap_limit,
+  };
+  
+diff --git a/d3d12/crates/leonida-gpu/src/draw.rs b/d3d12/crates/leonida-gpu/src/draw.rs
+index f1014af83..1ce34bdc5 100644
+--- a/d3d12/crates/leonida-gpu/src/draw.rs
++++ b/d3d12/crates/leonida-gpu/src/draw.rs
+@@ -1,4 +1,4 @@
+-//! Draws on the host GPU (decision 0007, step 3). A list keeps the state
++﻿//! Draws on the host GPU (decision 0007, step 3). A list keeps the state
+ //! the title sets for its draws (pipeline, descriptor heaps, root
+ //! arguments, vertex and index buffers, targets); each draw then brings the
+ //! host list up to date: the host pipeline and our root signature, the
+@@ -1160,6 +1160,8 @@ pub(crate) struct State {
+     /// [`State::set_targets`] bound (eight targets, then depth), for the
+     /// draws' pipelines (`crate::pipeline::host_pipeline_for`).
+     target_formats: crate::pipeline::host::TargetFormats,
++    /// True when the current pass has 0 RTVs and a square depth target (shadow map), not the 16:9 main depth pre-pass.
++    is_shadow_pass: bool,
+     /// The render target views and the depth view the host list has, once
+     /// it has any ([`State::set_targets`]): per view the host texture (0:
+     /// a null view) and what its descriptor says.
+@@ -1203,7 +1205,7 @@ pub(crate) struct State {
+     /// The root arguments and the vertex and index buffers the host list
+     /// has, so that equal ones are not recorded again (`crate::rootcache`).
+     cache: crate::rootcache::Cache,
+-    /// Tables made afresh in this list: (table, slot count, contents) â†’ first
++    /// Tables made afresh in this list: (table, slot count, contents) Ã¢â€ â€™ first
+     /// dynamic slot.
+     fresh_tables: std::collections::HashMap<(u64, u32, u64), FreshTable, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
+     /// The views of tables read in place that this list brought up to date for a shader that reads them, by a hash
+@@ -1215,7 +1217,7 @@ pub(crate) struct State {
+     /// first, count; given back when the list has run, is reset or released.
+     dynamic: Vec<(usize, u64, u32, u32)>,
+     /// Root SRVs bound as one-view tables in this list: (title heap, title
+-    /// address; 0 for none) â†’ dynamic slot, and the host copy the slot
++    /// address; 0 for none) Ã¢â€ â€™ dynamic slot, and the host copy the slot
+     /// shows: later draws of the list bring that one up to date, whatever
+     /// copy the address would find by then (`shadow.rs` `tails`).
+     root_srv_slots: std::collections::HashMap<(usize, u64), RootSlot, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
+@@ -2713,6 +2715,12 @@ impl State {
+             formats[8] = bound_format(Some(*texture), record.depth_desc().as_ref().map(|d| d.Format));
+         }
+         self.target_formats = formats;
++        self.is_shadow_pass = views.is_empty()
++            && dsv.as_ref().is_some_and(|(texture, _)| {
++                // SAFETY: live host resource.
++                let d = unsafe { texture.GetDesc() };
++                d.Width >= 256 && d.Width == u64::from(d.Height)
++            });
+         // Frame generation where the title upscales by itself: the G-buffer pass's depth and velocity
+         // (`crate::fg::gbuffer`). The pass is the one with four or more targets, one of them two 16-bit floats
+         // (DXGI format 34), and a depth target of that size.
+@@ -5315,7 +5323,32 @@ impl State {
+         )
+     }
+ 
+-    /// `D3D12-MESH-COMPUTE-FALLBACK`: `x` groups of a mesh pipeline on a host
++fn skip_shadow_passes() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("LEONIDA_SKIP_SHADOW_PASSES").is_some_and(|v| v == "1"))
++}
++
++/// `D3D12-MESH-COMPUTE-FALLBACK`: `x` groups of a mesh pipeline on a host
++fn mesh_budget_ok() -> bool {
++    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
++    static MAX_DRAWS: AtomicU32 = AtomicU32::new(u32::MAX);
++    static SEEN: AtomicU32 = AtomicU32::new(0);
++    let mut cap = MAX_DRAWS.load(Ordering::Relaxed);
++    if cap == u32::MAX {
++        cap = std::env::var("LEONIDA_MAX_MESH_DRAWS")
++            .ok()
++            .and_then(|v| v.trim().parse::<u32>().ok())
++            .unwrap_or(0);
++        MAX_DRAWS.store(cap, Ordering::Relaxed);
++    }
++    if cap == 0 {
++        return true;
++    }
++    // Reinicia el cupo cada 653 draws (ciclo completo de escena medido en logs)
++    let n = SEEN.fetch_add(1, Ordering::Relaxed) % 653;
++    n < cap
++}
++
+     /// without mesh shaders. The mesh program runs as compute with the
+     /// title's graphics root arguments, writing each group's outputs to the
+     /// mesh buffer; the pipeline then draws them as a triangle list of
+@@ -5323,6 +5356,7 @@ impl State {
+     /// shader. The buffer starts and ends each use in the common state, so
+     /// every list finds it there.
+     fn mesh_as_compute(&mut self, list: &HostList, x: u32, p: &crate::pipeline::host::HostPipeline, mode: u8) -> bool {
++        if !Self::mesh_budget_ok() { crate::drops::note(Why::SkipList); return false; }
+         let Some(mc) = p.mesh_compute.as_deref() else {
+             return false;
+         };
+@@ -5399,6 +5433,7 @@ impl State {
+         count: Option<(&ID3D12Resource, u64)>,
+         mode: u8,
+     ) -> bool {
++        if !Self::mesh_budget_ok() { crate::drops::note(Why::SkipList); return false; }
+         let Some(mc) = p.mesh_compute.as_deref() else {
+             return false;
+         };
+@@ -5457,6 +5492,9 @@ impl State {
+     /// Runs a mesh dispatch of `x` groups on the host (the title's mesh
+     /// programs are one-dimensional).
+     pub(crate) fn dispatch_mesh(&mut self, list: &HostList, x: u32) {
++        if self.is_shadow_pass && Self::skip_shadow_passes() {
++            return;
++        }
+         self.window = None;
+         #[cfg(feature = "diagnostics")]
+         self.trace("mesh", x, 0);
+@@ -6371,6 +6409,9 @@ impl State {
+         base: i32,
+         first_instance: u32,
+     ) {
++        if self.is_shadow_pass && Self::skip_shadow_passes() {
++            return;
++        }
+         self.window = None;
+         #[cfg(feature = "diagnostics")]
+         self.trace("indexed", indices, first);
+@@ -6764,6 +6805,9 @@ impl State {
+         arguments: u64,
+         count: Option<u64>,
+     ) -> bool {
++        if self.is_shadow_pass && Self::skip_shadow_passes() && matches!(kind, 0 | 1 | 10) {
++            return true;
++        }
+         // Why it does not run, if it does not: counted by the caller
+         // (`crate::drops`, the row of indirect executions).
+         crate::drops::begin();
+@@ -8465,3 +8509,5 @@ mod wait_tests {
+         assert!(!state.waited);
+     }
+ }
++
++
+diff --git a/d3d12/crates/leonida-gpu/src/host.rs b/d3d12/crates/leonida-gpu/src/host.rs
+index 087b345a0..61234c926 100644
+--- a/d3d12/crates/leonida-gpu/src/host.rs
++++ b/d3d12/crates/leonida-gpu/src/host.rs
+@@ -1,4 +1,4 @@
+-//! The host GPU: one D3D12 device and direct queue (decision 0007), and a
++﻿//! The host GPU: one D3D12 device and direct queue (decision 0007), and a
+ //! window to present on.
+ //!
+ //! shortcut: every submission is waited for, so CPU and GPU never overlap
+@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
+ use std::sync::{Mutex, OnceLock};
+ 
+ use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+-use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
++use windows::Win32::Graphics::Direct3D::{D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_12_0};
+ use windows::Win32::Graphics::Direct3D12::*;
+ use windows::Win32::Graphics::Dxgi::Common::*;
+ use windows::Win32::Graphics::Dxgi::*;
+@@ -1482,18 +1482,37 @@ fn create() -> windows::core::Result<Host> {
+             }
+         }
+         let mut device: Option<ID3D12Device> = None;
++        // 12_0 is what the port asks for; 11_0 is the highest D3D12 feature
++        // level Maxwell 1 (GTX 750 Ti and older) gives, where asking for 12_0
++        // fails with 0x887A0004 and leaves the run with no device at all.
++        let levels = [D3D_FEATURE_LEVEL_12_0, D3D_FEATURE_LEVEL_11_0];
+         // Diagnostics: the software adapter, on which a shader's wild access
+         // is an access violation in this process (a crash report with the
+         // address and instruction) instead of a GPU fault and driver reset.
+         if cfg!(feature = "diagnostics") && crate::switch::on("LEONIDA_D3D12_WARP") {
+             let adapter = warp_adapter()?;
+-            D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device)?;
++            for &level in levels.iter() {
++                match D3D12CreateDevice(&adapter, level, &mut device) {
++                    Ok(()) => break,
++                    Err(e) => tracing::warn!(?e, level = level.0, "device refused at this feature level"),
++                }
++            }
+             tracing::info!("host device on the software adapter (WARP)");
+         } else if let Some(adapter) = chosen_adapter() {
+-            D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device)?;
++            for &level in levels.iter() {
++                match D3D12CreateDevice(&adapter, level, &mut device) {
++                    Ok(()) => break,
++                    Err(e) => tracing::warn!(?e, level = level.0, "device refused at this feature level"),
++                }
++            }
+             crate::tdr::log();
+         } else {
+-            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?;
++            for &level in levels.iter() {
++                match D3D12CreateDevice(None, level, &mut device) {
++                    Ok(()) => break,
++                    Err(e) => tracing::warn!(?e, level = level.0, "device refused at this feature level"),
++                }
++            }
+             // Whether a GPU hang ends the run or freezes the PC (#1054).
+             crate::tdr::log();
+         }
+diff --git a/d3d12/crates/leonida-gpu/src/indirect.rs b/d3d12/crates/leonida-gpu/src/indirect.rs
+index 2ba5eda57..4bfb2f1da 100644
+--- a/d3d12/crates/leonida-gpu/src/indirect.rs
++++ b/d3d12/crates/leonida-gpu/src/indirect.rs
+@@ -893,12 +893,24 @@ pub(crate) fn open_batch(
+     }
+     // (Timing experiments, each a switch of `LEONIDA_AB`: `batch::Wait`.)
+     #[cfg(feature = "diagnostics")]
+-    let wait = if crate::ab::pick("LEONIDA_EXP_BATCH_NO_WAIT") == Some(true) {
+-        batch::Wait::None
+-    } else if crate::ab::pick("LEONIDA_EXP_BATCH_WAIT_SOURCES") == Some(true) {
+-        batch::Wait::For(&read)
+-    } else {
+-        batch::Wait::All
++    let wait = {
++        static WAIT_MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
++        let mode = *WAIT_MODE.get_or_init(|| {
++            if std::env::var_os("LEONIDA_BATCH_NO_WAIT").is_some_and(|v| v == "1") {
++                2
++            } else if std::env::var_os("LEONIDA_BATCH_WAIT_SOURCES").is_some_and(|v| v == "1") {
++                1
++            } else {
++                0
++            }
++        });
++        if mode == 2 || crate::ab::pick("LEONIDA_EXP_BATCH_NO_WAIT") == Some(true) {
++            batch::Wait::None
++        } else if mode == 1 || crate::ab::pick("LEONIDA_EXP_BATCH_WAIT_SOURCES") == Some(true) {
++            batch::Wait::For(&read)
++        } else {
++            batch::Wait::All
++        }
+     };
+     #[cfg(not(feature = "diagnostics"))]
+     let wait = {
+diff --git a/d3d12/crates/leonida-gpu/src/lib.rs b/d3d12/crates/leonida-gpu/src/lib.rs
+index 98aea158c..f7a0b374d 100644
+--- a/d3d12/crates/leonida-gpu/src/lib.rs
++++ b/d3d12/crates/leonida-gpu/src/lib.rs
+@@ -1,4 +1,4 @@
+-//! D3D12.X on host D3D12.
++﻿//! D3D12.X on host D3D12.
+ //!
+ //! D3D12.X records commands from code inlined into the title, which writes
+ //! packets into the command list while its put pointer is below a limit and
+@@ -43,6 +43,8 @@ pub mod device;
+ #[cfg(windows)]
+ mod draw;
+ #[cfg(windows)]
++mod xmem;
++#[cfg(windows)]
+ mod mesh_fallback;
+ #[cfg(any(windows, test))]
+ mod drops;
+@@ -166,3 +168,4 @@ pub use watch::{
+     title_memory_remapping, title_memory_remapping_of, title_memory_splitting, title_memory_unmapping, title_memory_written,
+     writing as kernel_will_write,
+ };
++
+diff --git a/d3d12/crates/leonida-gpu/src/pipeline.rs b/d3d12/crates/leonida-gpu/src/pipeline.rs
+index 05034542d..2fdc84b3b 100644
+--- a/d3d12/crates/leonida-gpu/src/pipeline.rs
++++ b/d3d12/crates/leonida-gpu/src/pipeline.rs
+@@ -949,12 +949,32 @@ fn skipped_shader(p: &Pipeline) -> Option<&str> {
+         let value = std::env::var("LEONIDA_SKIP_PIPELINES").unwrap_or_default();
+         parse_skip_hashes(&value).into_iter().collect()
+     });
+-    if hashes.is_empty() {
++    if !hashes.is_empty()
++        && let Some(shader) = p.shaders.iter().find(|shader| hashes.contains(&shader.hash))
++    {
++        return Some(shader.hash.as_str());
++    }
++    // Low-spec extension (`LEONIDA_SKIP_SHADER_NAMES=<comma-separated substrings>`):
++    // matches shader container names once per pipeline (cached by `kept_answer`).
++    static NAME_PATS: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
++    let pats = NAME_PATS.get_or_init(|| {
++        std::env::var("LEONIDA_SKIP_SHADER_NAMES")
++            .unwrap_or_default()
++            .split(',')
++            .map(str::trim)
++            .filter(|s| !s.is_empty())
++            .map(|s| s.as_bytes().to_vec())
++            .collect()
++    });
++    if pats.is_empty() {
+         return None;
+     }
+     p.shaders
+         .iter()
+-        .find(|shader| hashes.contains(&shader.hash))
++        .find(|shader| {
++            pats.iter()
++                .any(|pat| shader.container.windows(pat.len()).any(|w| w == pat.as_slice()))
++        })
+         .map(|shader| shader.hash.as_str())
+ }
+ 
+@@ -1050,9 +1070,13 @@ pub(crate) fn note_drop(this: This) {
+         Some("no pipeline set".to_owned())
+     } else {
+         let p = pipeline(this);
+-        skipped_shader(p)
+-            .map(|hash| format!("skipped shader {hash}"))
+-            .or_else(|| make::missing(&p.host))
++        match p.skip.load(std::sync::atomic::Ordering::Relaxed) {
++            2 => Some("skipped shader".to_owned()),
++            1 => make::missing(&p.host),
++            _ => skipped_shader(p)
++                .map(|hash| format!("skipped shader {hash}"))
++                .or_else(|| make::missing(&p.host)),
++        }
+     };
+     if let Some(why) = why {
+         note_why(why);
+diff --git a/d3d12/crates/leonida-gpu/src/shader_cache.rs b/d3d12/crates/leonida-gpu/src/shader_cache.rs
+index af4c212c8..cc8469c60 100644
+--- a/d3d12/crates/leonida-gpu/src/shader_cache.rs
++++ b/d3d12/crates/leonida-gpu/src/shader_cache.rs
+@@ -63,6 +63,7 @@ fn build() -> [u8; 32] {
+         // served the translations an earlier run of the same
+         // executable had cached with the switch unset.
+         for name in [
++            "LEONIDA_NO_BARYCENTRICS",
+             "LEONIDA_BVH_MISS",
+             // LOCAL: colours and image stores with NaN made 0.
+             "LEONIDA_NAN_SCRUB",
+diff --git a/d3d12/crates/leonida-gpu/src/shadow.rs b/d3d12/crates/leonida-gpu/src/shadow.rs
+index 1a055b1f3..b8bad9e19 100644
+--- a/d3d12/crates/leonida-gpu/src/shadow.rs
++++ b/d3d12/crates/leonida-gpu/src/shadow.rs
+@@ -5000,10 +5000,16 @@ impl Shadow {
+         // Write-combined title memory, which the title's CPU does not read
+         // (`LEONIDA_WC_NO_BACK`, trustno1-coder/VIctory-NVIDIA 50c15a1, GPL-3.0):
+         // what shaders write in a big copy with a card side stays on the card.
++        // Low-VRAM extension (`LEONIDA_WC_NO_BACK_ANY=1`): also applies when
++        // `LEONIDA_CARD_BUFFERS_MB=0` keeps copies in shared system memory,
++        // avoiding ~190 ms/frame of CPU snapshots and copy-back on 2-4 GB cards.
++        static WC_ANY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        let wc_any = *WC_ANY.get_or_init(|| crate::switch::on("LEONIDA_WC_NO_BACK_ANY"));
+         let wc_min = wc_no_back_min();
+         let has_card = self.card.is_some();
+-        let wc_whole_on = has_card && self.len >= wc_min && wc_no_back();
+-        let wc_subrange_on = has_card && self.len >= wc_min && wc_subrange_no_back();
++        let wc_eligible = has_card || wc_any;
++        let wc_whole_on = wc_eligible && self.len >= wc_min && wc_no_back();
++        let wc_subrange_on = wc_eligible && self.len >= wc_min && wc_subrange_no_back();
+         let wc_kind = if (wc_whole_on || wc_subrange_on) && ANY_WRITE_COMBINED.load(Ordering::Relaxed) {
+             self.wc_kind(wc_min, wc_whole_on)
+         } else {
+@@ -5033,7 +5039,7 @@ impl Shadow {
+             len,
+             GpuWritePolicy {
+                 copy_len: self.len,
+-                has_card,
++                has_card: wc_eligible,
+                 ro_on: gpu_ro_no_back(),
+                 wc_subrange_on: wc_subrange,
+                 wc_min,
+@@ -5257,9 +5263,11 @@ impl Shadow {
+                 };
+                 // Title memory as read, beside it with the card's bytes put
+                 // in: only the dwords that differ are written.
+-                let was: Vec<u8> = title.iter().zip(&mask).map(|(now, changed)| now ^ changed).collect();
+                 if !runs.is_empty() {
+-                    written += put_changed(start + at + first, &was[..n], &title[..n]);
++                    let mut was = vec![0u8; n];
++                    if crate::host::read_into((start + at + first) as *const u8, &mut was) {
++                        written += put_changed(start + at + first, &was[..n], &title[..n]);
++                    }
+                 }
+             }
+             // Our write shows as a title write at the copy's next refresh,
+diff --git a/d3d12/crates/leonida-loader/src/hooks.rs b/d3d12/crates/leonida-loader/src/hooks.rs
+index 4970ff9cf..cbea709d6 100644
+--- a/d3d12/crates/leonida-loader/src/hooks.rs
++++ b/d3d12/crates/leonida-loader/src/hooks.rs
+@@ -115,11 +115,11 @@ const SCANOUT_RESERVATION: usize = 0x247ad4a;
+ /// `vmovsd xmm1, [rip + disp32]`: the Settings screen's viewport, read from a 3840x2160 pair of its own in `.data`.
+ const SETTINGS_VIEWPORT: usize = 0x58048d4;
+ 
+-/// The size [`OUTPUT_ENV`] asks for, if it is one the mode table can hold: even, 1280x720 to 7680x4320.
++/// The size [`OUTPUT_ENV`] asks for, if it is one the mode table can hold: even, 640x360 to 7680x4320.
+ fn parse_output(text: &str) -> Option<(u32, u32)> {
+     let (w, h) = text.trim().split_once(['x', 'X'])?;
+     let (w, h): (u32, u32) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
+-    ((1280..=7680).contains(&w) && (720..=4320).contains(&h) && w % 2 == 0 && h % 2 == 0).then_some((w, h))
++    ((640..=7680).contains(&w) && (360..=4320).contains(&h) && w % 2 == 0 && h % 2 == 0).then_some((w, h))
+ }
+ 
+ /// The bytes the title reserves for its two scanout buffers of `width` x `height`: RGBA8 in the console's 64 KiB
+@@ -410,6 +410,30 @@ pub(crate) unsafe fn resolution_levers(base: usize, hash: &blake3::Hash) -> usiz
+             None => tracing::warn!(text, "{OUTPUT_ENV} wants WIDTHxHEIGHT, even, from 1280x720 to 7680x4320"),
+         }
+     }
++    // Low-VRAM Series S output override (`LEONIDA_OUTPUT_S=WIDTHxHEIGHT`, e.g. `1280x720`):
++    // patches the 1920x1080 mode table row (RVA 0x615c0e0) and NOPs the scanout-leftover int3 (0x247af2d).
++    if let Ok(text) = std::env::var("LEONIDA_OUTPUT_S") {
++        if let Some((width, height)) = parse_output(&text) {
++            let pair = |w: u32, h: u32| [w.to_le_bytes(), h.to_le_bytes()].concat();
++            let s_patches = vec![
++                OwnedPatch {
++                    what: "output_s: the 1920x1080 Series S mode row",
++                    rva: 0x615c0e0,
++                    expect: pair(1920, 1080),
++                    new: pair(width, height),
++                },
++                OwnedPatch {
++                    what: "output_s: skip scanout leftover int3 check",
++                    rva: 0x247af2d,
++                    expect: vec![0xCC],
++                    new: vec![0x90],
++                },
++            ];
++            tracing::warn!(width, height, "LEONIDA_OUTPUT_S: Series S output mode patched");
++            // SAFETY: forwarded from this function's contract.
++            applied += unsafe { apply_all(base, &s_patches) };
++        }
++    }
+     if own {
+         if fsr {
+             tracing::warn!("{OWN_UPSCALER_ENV} and {FSR_UPSCALER_ENV} are both set: the title's own upscaler it is");
+diff --git a/d3d12/crates/leonida-shader/src/emit/lower.rs b/d3d12/crates/leonida-shader/src/emit/lower.rs
+index fcb95b2f8..0f187a8e5 100644
+--- a/d3d12/crates/leonida-shader/src/emit/lower.rs
++++ b/d3d12/crates/leonida-shader/src/emit/lower.rs
+@@ -45,6 +45,8 @@ type Why = &'static str;
+ enum Eval {
+     /// Loaded with this DXIL interpolation mode (1: constant, P0).
+     Mode(u8),
++    /// Zero bits, for P10/P20 or second-half weighted terms on hosts without barycentrics.
++    Zero,
+     /// From the vertex values of a constant element: P0 when `p0`, plus
+     /// i (P1 - P0), plus j (P2 - P0), weights as floats.
+     Weights {
+@@ -54,6 +56,11 @@ enum Eval {
+     },
+ }
+ 
++fn no_barycentrics() -> bool {
++    static NO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *NO.get_or_init(|| std::env::var_os("LEONIDA_NO_BARYCENTRICS").is_some_and(|v| v == "1"))
++}
++
+ #[derive(Debug, Clone, Copy)]
+ enum Val {
+     I32(V),
+@@ -4399,6 +4406,9 @@ impl<'a> Lower<'a> {
+         if index > 1 {
+             return Val::Missing("pull-model barycentrics");
+         }
++        if no_barycentrics() {
++            return Val::I32(self.s.m.i32((1.0f32 / 3.0f32).to_bits()));
++        }
+         // One element per interpolation mode (the console's own, if its
+         // signature declares one): DXIL allows two.
+         let bary = |e: &SigElement| e.kind == 28;
+@@ -13263,27 +13273,35 @@ impl<'a> Lower<'a> {
+             // and P2 - P0, which is what the hardware holds for an
+             // attribute the program also interpolates.
+             Interp::Vertex { attribute, vertex } if self.interpolated(attribute.row) => {
+-                let one = Some(self.s.m.f32(1f32.to_bits()));
+-                let (i, j) = if vertex == 0 {
+-                    (one, None)
++                if no_barycentrics() {
++                    (attribute, Eval::Zero)
+                 } else {
+-                    (None, one)
+-                };
+-                (attribute, Eval::Weights { p0: false, i, j })
++                    let one = Some(self.s.m.f32(1f32.to_bits()));
++                    let (i, j) = if vertex == 0 {
++                        (one, None)
++                    } else {
++                        (None, one)
++                    };
++                    (attribute, Eval::Weights { p0: false, i, j })
++                }
+             }
+             Interp::Vertex { .. } => return Err("a non-provoking vertex value"),
+             // A half of an interpolation with computed i or j: P0 + i P10,
+             // or the old dst (f16: the third operand) + j P20.
+             Interp::Weighted { attribute } if name.starts_with("v_interp_p1") => {
+                 let i = Some(float(self, src)?);
+-                (
+-                    attribute,
+-                    Eval::Weights {
+-                        p0: true,
+-                        i,
+-                        j: None,
+-                    },
+-                )
++                if no_barycentrics() {
++                    (attribute, Eval::Mode(2))
++                } else {
++                    (
++                        attribute,
++                        Eval::Weights {
++                            p0: true,
++                            i,
++                            j: None,
++                        },
++                    )
++                }
+             }
+             Interp::Weighted { attribute } => {
+                 let old = match &inst.fields {
+@@ -13292,14 +13310,18 @@ impl<'a> Lower<'a> {
+                 };
+                 add = Some(float(self, old)?);
+                 let j = Some(float(self, src)?);
+-                (
+-                    attribute,
+-                    Eval::Weights {
+-                        p0: false,
+-                        i: None,
+-                        j,
+-                    },
+-                )
++                if no_barycentrics() {
++                    (attribute, Eval::Zero)
++                } else {
++                    (
++                        attribute,
++                        Eval::Weights {
++                            p0: false,
++                            i: None,
++                            j,
++                        },
++                    )
++                }
+             }
+         };
+         let packing = match &self.x.native.io {
+@@ -13405,6 +13427,9 @@ impl<'a> Lower<'a> {
+     /// interpolation with computed barycentrics, or P10 or P20): then its
+     /// element is declared constant and read with `attributeAtVertex`.
+     fn per_vertex(&self, row: u8) -> bool {
++        if no_barycentrics() {
++            return false;
++        }
+         self.x.io.interps.iter().any(|(_, i)| match *i {
+             Interp::Weighted { attribute } => attribute.row == row,
+             Interp::Vertex { attribute, vertex } => {
+@@ -13430,13 +13455,21 @@ impl<'a> Lower<'a> {
+         let (id, col) = self
+             .find_input(row, ch)
+             .ok_or("an input the signature lacks")?;
+-        let mode = match eval {
++        if matches!(eval, Eval::Zero) {
++            return Ok(self.s.m.i32(0));
++        }
++        let mut mode = match eval {
+             Eval::Mode(mode) => mode,
++            Eval::Zero => unreachable!(),
+             Eval::Weights { .. } => 1,
+         };
+         let e = &mut self.s.inputs[id];
+         if e.interp != mode && e.usage != 0 {
+-            return Err("one input interpolated two ways");
++            if no_barycentrics() {
++                mode = e.interp;
++            } else {
++                return Err("one input interpolated two ways");
++            }
+         }
+         e.interp = mode;
+         let Eval::Weights { p0, i, j } = eval else {
+diff --git a/d3d12/crates/leonida-shader/src/emit/shader.rs b/d3d12/crates/leonida-shader/src/emit/shader.rs
+index f7e14f1c8..0f86469e1 100644
+--- a/d3d12/crates/leonida-shader/src/emit/shader.rs
++++ b/d3d12/crates/leonida-shader/src/emit/shader.rs
+@@ -1,4 +1,4 @@
+-//! A DXIL vertex, pixel, compute or mesh shader under construction: the module,
++﻿//! A DXIL vertex, pixel, compute or mesh shader under construction: the module,
+ //! the `dx.op` declarations it calls, its signatures and bound resources,
+ //! and the metadata and container that wrap it up (SM 6.6, validator 1.6).
+ 
+@@ -133,7 +133,7 @@ pub const SLOT_MESH_IN: u8 = 250;
+ /// Bytes of the [`SLOT_MESH_OUT`] buffer: the header, then the groups'
+ /// slots ([`MeshOut::groups_cap`] of them and one more, where groups past
+ /// the cap write).
+-pub const MESH_OUT_BYTES: u32 = 64 << 20;
++pub const MESH_OUT_BYTES: u32 = 32 << 20;
+ /// Bytes before the first group's slot: the draw arguments of the groups
+ /// written (`D3D12_DRAW_ARGUMENTS`: the host writes `3 * max_primitives`
+ /// to dword 0 and zero to dword 1 before a dispatch; each group raises
+@@ -1273,3 +1273,4 @@ impl Shader {
+         Some(self.m.md_node(list))
+     }
+ }
++
