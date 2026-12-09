@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Lanzador fijo de Leonida para GTX 750 Ti (2 GB) + i7-6700K (4C/8T).
 .PARAMETER Timing
@@ -77,6 +77,7 @@ if ($Skip) {
 
 $more = @{
     LEONIDA_PANEL              = '1'
+    LEONIDA_PROMPTS            = 'pc'
     LEONIDA_NO_BARYCENTRICS    = '1'
     LEONIDA_MAX_MESH_DRAWS     = '0'
     LEONIDA_OUTPUT_S           = '1280x720'
