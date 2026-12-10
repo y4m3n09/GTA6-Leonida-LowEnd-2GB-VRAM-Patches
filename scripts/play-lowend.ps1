@@ -15,7 +15,8 @@ param(
     [string]$Skip,
     [string]$SkipNames,
     [hashtable]$Extra = @{},
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$Precompile
 )
 
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
@@ -48,10 +49,10 @@ if (-not $DryRun -and (Test-Path $xmlPath)) {
         grassLod                            = '0.000000'
         lodScale                            = '0.150000'
         smallCullThreshold                  = '4.000000'
-        texLodScale_Global                  = '2.000000'
-        manualMipBias                       = '1.000000'
+        texLodScale_Global                  = '1.500000'
+        manualMipBias                       = '0.500000'
         decorationResolutionShift           = '3'
-        anisotropicFiltering                = '0'
+        anisotropicFiltering                = '4'
         directionalScreenSpaceShadowQuality = '0.000000'
         worldHeightShadowQuality            = '0.000000'
         gamma                               = '65'
@@ -62,7 +63,7 @@ if (-not $DryRun -and (Test-Path $xmlPath)) {
     }
     $xmlText = [regex]::Replace($xmlText, '(<uiResolution>\s*<width value=")[^"]*(" />\s*<height value=")[^"]*(" />)', '${1}1280${2}720${3}')
     [IO.File]::WriteAllText($xmlPath, $xmlText, (New-Object Text.UTF8Encoding $false))
-    Write-Host "Ultra-Potato settings.xml aplicado (rtDynamicShadows=false, ssro=0, lodScale=0.15, mipBias=1.0, gamma=65)." -ForegroundColor Green
+    Write-Host "Ultra-Potato settings.xml aplicado (rtDynamicShadows=false, ssro=0, lodScale=0.15, AF=4x, mipBias=0.5, gamma=65)." -ForegroundColor Green
 }
 
 $skipList = @('68cf7088c42fc83f','cfd83392ec9ae408','34fb51b8a0312e82','cb90a66c7fe122aa','a64f464c720ebaed','4a1a6cda9de2974b','3592426e3e9142d8','14264103296aa43a','922e1d0ee1e19a85','8bbcbda6008eaa37')
@@ -85,19 +86,28 @@ $more = @{
     LEONIDA_RENDER_SCALE       = '0.3333'
     LEONIDA_OWN_UPSCALER       = '1'
     LEONIDA_SIM_MAX_STEP_MS    = '250'
-    LEONIDA_TEXTURE_BUDGET_MB  = '350'
+    LEONIDA_TEXTURE_BUDGET_MB  = '300'
     LEONIDA_CARD_BUFFERS_MB    = '0'
     LEONIDA_WINDOW_KB          = '256'
     LEONIDA_WINDOW_TAILS       = '1'
     LEONIDA_RT_RESOLVE         = '0'
     LEONIDA_ACTIVATE_RAYS      = '0'
     LEONIDA_SKIP_RT_SHADOW     = '1'
-    LEONIDA_AMBIENT            = '0'
-    LEONIDA_AMBIENT_FLOOR      = '1.8'
+    LEONIDA_AMBIENT            = '0.8'
+    LEONIDA_AMBIENT_FLOOR      = '1.2'
     LEONIDA_AMBIENT_SHADE      = '0.15,0.3'
     LEONIDA_AMBIENT_NEAR       = '1'
     LEONIDA_SKIP_PIPELINES     = ($skipList -join ',')
     LEONIDA_BATCH_WAIT_SOURCES = '1'
+    LEONIDA_BARRIER_MERGE      = '1'
+    LEONIDA_SHARPEN            = '0.85'
+    LEONIDA_MESH_BUFFERS       = '1'
+    LEONIDA_FAST_CLAMP         = '1'
+    LEONIDA_BATCH_RING         = '4'
+    LEONIDA_LAND_THREADS       = '4'
+    LEONIDA_LAND_SKIP          = '1'
+    LEONIDA_WIDE_MERGE         = '1'
+    LEONIDA_SKIP_INDIRECT_CLAMP = '0'
     LEONIDA_BATCH_NO_WAIT      = '1'
     LEONIDA_WC_NO_BACK_ANY     = '1'
     LEONIDA_PIPELINE_WAIT_MS   = '0'
@@ -151,7 +161,7 @@ $playScript = Join-Path $PSScriptRoot 'play-nvidia.ps1'
     -NoDlss `
     -NoSmoothMotion `
     -NoFrameGen `
-    -NoPrecompile `
+    -NoPrecompile:(-not $Precompile) `
     -WindowsBarMB 0 `
     -Log `
     -DryRun:$DryRun `

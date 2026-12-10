@@ -38,7 +38,7 @@ index 94af6b9a6,1387a4391..000000000
 +++ b/d3d12/crates/leonida-shader/src/emit/mod.rs
 @@@ -1,4 -1,4 +1,4 @@@
 --//! DXIL emission (decision 0003, step 3): a console vertex, pixel, compute
-++﻿//! DXIL emission (decision 0003, step 3): a console vertex, pixel, compute
+++´╗┐//! DXIL emission (decision 0003, step 3): a console vertex, pixel, compute
   //! or mesh shader as a PC DXIL container (SM 6.6) that host D3D12 accepts.
   //! Compute shaders keep the console's thread-group size; one that depends
   //! on the lane layout (cross-lane operations) declares the console's wave
@@ -46,8 +46,8 @@ index 94af6b9a6,1387a4391..000000000
   //!   require SM 6.6 atomic support on typed and descriptor-heap resources.
   //!
   //! Entry points: [`translate`] (container bytes as the title passes them
---//! at pipeline creation → [`HostShader`]), [`emit`] (the same with the
-++//! at pipeline creation â†’ [`HostShader`]), [`emit`] (the same with the
+--//! at pipeline creation ÔåÆ [`HostShader`]), [`emit`] (the same with the
+++//! at pipeline creation ├óÔÇáÔÇÖ [`HostShader`]), [`emit`] (the same with the
   //! earlier stages already run). The root constants of each stage must
   //! cover [`HostShader::user_data_dwords`]. Stability: these types and the
   //! binding scheme are what pipeline creation builds on; changes are
@@ -96,16 +96,55 @@ index 94af6b9a6,1387a4391..000000000
   };
   
 diff --git a/d3d12/crates/leonida-gpu/src/draw.rs b/d3d12/crates/leonida-gpu/src/draw.rs
-index f1014af83..1ce34bdc5 100644
+index f1014af83..b8206a962 100644
 --- a/d3d12/crates/leonida-gpu/src/draw.rs
 +++ b/d3d12/crates/leonida-gpu/src/draw.rs
-@@ -1,4 +1,4 @@
--//! Draws on the host GPU (decision 0007, step 3). A list keeps the state
-+﻿//! Draws on the host GPU (decision 0007, step 3). A list keeps the state
- //! the title sets for its draws (pipeline, descriptor heaps, root
- //! arguments, vertex and index buffers, targets); each draw then brings the
- //! host list up to date: the host pipeline and our root signature, the
-@@ -1160,6 +1160,8 @@ pub(crate) struct State {
+@@ -80,16 +80,35 @@ fn host_topology(topology: u32) -> u32 {
+ /// ([`leonida_shader::emit::MESH_OUT_BYTES`], made once; it starts and ends
+ /// each use in the common state).
+ fn mesh_buffer() -> Option<ID3D12Resource> {
+-    static BUFFER: std::sync::Mutex<Option<ID3D12Resource>> = std::sync::Mutex::new(None);
+-    let mut held = BUFFER.lock().unwrap_or_else(|e| e.into_inner());
+-    if let Some(b) = held.as_ref() {
+-        return Some(b.clone());
++    use std::sync::atomic::{AtomicUsize, Ordering};
++    static BUFFERS: std::sync::Mutex<Option<Vec<ID3D12Resource>>> = std::sync::Mutex::new(None);
++    static NEXT: AtomicUsize = AtomicUsize::new(0);
++    let mut held = BUFFERS.lock().unwrap_or_else(|e| e.into_inner());
++    if held.is_none() {
++        let count = std::env::var("LEONIDA_MESH_BUFFERS")
++            .ok()
++            .and_then(|v| v.trim().parse::<usize>().ok())
++            .unwrap_or(1)
++            .clamp(1, 4);
++        let size = u64::from(leonida_shader::emit::MESH_OUT_BYTES);
++        let host = crate::host::host()?;
++        let mut list = Vec::with_capacity(count);
++        for _ in 0..count {
++            if let Some(b) = host.uav_buffer(size) {
++                list.push(b);
++            } else {
++                break;
++            }
++        }
++        if list.is_empty() {
++            return None;
++        }
++        tracing::info!(count = list.len(), mib = (size >> 20) * list.len() as u64, "mesh buffer ring (mesh programs run as compute)");
++        *held = Some(list);
+     }
+-    let size = u64::from(leonida_shader::emit::MESH_OUT_BYTES);
+-    let b = crate::host::host()?.uav_buffer(size)?;
+-    tracing::info!(mib = size >> 20, "mesh buffer (mesh programs run as compute)");
+-    *held = Some(b.clone());
+-    Some(b)
++    let list = held.as_ref()?;
++    let idx = NEXT.fetch_add(1, Ordering::Relaxed) % list.len();
++    Some(list[idx].clone())
+ }
+ 
+ /// Shader interface metadata shared by every pipeline variant and draw.
+@@ -1160,6 +1179,8 @@ pub(crate) struct State {
      /// [`State::set_targets`] bound (eight targets, then depth), for the
      /// draws' pipelines (`crate::pipeline::host_pipeline_for`).
      target_formats: crate::pipeline::host::TargetFormats,
@@ -114,25 +153,25 @@ index f1014af83..1ce34bdc5 100644
      /// The render target views and the depth view the host list has, once
      /// it has any ([`State::set_targets`]): per view the host texture (0:
      /// a null view) and what its descriptor says.
-@@ -1203,7 +1205,7 @@ pub(crate) struct State {
+@@ -1203,7 +1224,7 @@ pub(crate) struct State {
      /// The root arguments and the vertex and index buffers the host list
      /// has, so that equal ones are not recorded again (`crate::rootcache`).
      cache: crate::rootcache::Cache,
--    /// Tables made afresh in this list: (table, slot count, contents) â†’ first
-+    /// Tables made afresh in this list: (table, slot count, contents) Ã¢â€ â€™ first
+-    /// Tables made afresh in this list: (table, slot count, contents) ├óÔÇáÔÇÖ first
++    /// Tables made afresh in this list: (table, slot count, contents) ├â┬ó├óÔé¼┬á├óÔé¼Ôäó first
      /// dynamic slot.
      fresh_tables: std::collections::HashMap<(u64, u32, u64), FreshTable, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
      /// The views of tables read in place that this list brought up to date for a shader that reads them, by a hash
-@@ -1215,7 +1217,7 @@ pub(crate) struct State {
+@@ -1215,7 +1236,7 @@ pub(crate) struct State {
      /// first, count; given back when the list has run, is reset or released.
      dynamic: Vec<(usize, u64, u32, u32)>,
      /// Root SRVs bound as one-view tables in this list: (title heap, title
--    /// address; 0 for none) â†’ dynamic slot, and the host copy the slot
-+    /// address; 0 for none) Ã¢â€ â€™ dynamic slot, and the host copy the slot
+-    /// address; 0 for none) ├óÔÇáÔÇÖ dynamic slot, and the host copy the slot
++    /// address; 0 for none) ├â┬ó├óÔé¼┬á├óÔé¼Ôäó dynamic slot, and the host copy the slot
      /// shows: later draws of the list bring that one up to date, whatever
      /// copy the address would find by then (`shadow.rs` `tails`).
      root_srv_slots: std::collections::HashMap<(usize, u64), RootSlot, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
-@@ -2713,6 +2715,12 @@ impl State {
+@@ -2713,6 +2734,12 @@ impl State {
              formats[8] = bound_format(Some(*texture), record.depth_desc().as_ref().map(|d| d.Format));
          }
          self.target_formats = formats;
@@ -145,7 +184,7 @@ index f1014af83..1ce34bdc5 100644
          // Frame generation where the title upscales by itself: the G-buffer pass's depth and velocity
          // (`crate::fg::gbuffer`). The pass is the one with four or more targets, one of them two 16-bit floats
          // (DXGI format 34), and a depth target of that size.
-@@ -5315,7 +5323,32 @@ impl State {
+@@ -5315,7 +5342,32 @@ impl State {
          )
      }
  
@@ -179,7 +218,7 @@ index f1014af83..1ce34bdc5 100644
      /// without mesh shaders. The mesh program runs as compute with the
      /// title's graphics root arguments, writing each group's outputs to the
      /// mesh buffer; the pipeline then draws them as a triangle list of
-@@ -5323,6 +5356,7 @@ impl State {
+@@ -5323,6 +5375,7 @@ impl State {
      /// shader. The buffer starts and ends each use in the common state, so
      /// every list finds it there.
      fn mesh_as_compute(&mut self, list: &HostList, x: u32, p: &crate::pipeline::host::HostPipeline, mode: u8) -> bool {
@@ -187,7 +226,7 @@ index f1014af83..1ce34bdc5 100644
          let Some(mc) = p.mesh_compute.as_deref() else {
              return false;
          };
-@@ -5399,6 +5433,7 @@ impl State {
+@@ -5399,6 +5452,7 @@ impl State {
          count: Option<(&ID3D12Resource, u64)>,
          mode: u8,
      ) -> bool {
@@ -195,7 +234,7 @@ index f1014af83..1ce34bdc5 100644
          let Some(mc) = p.mesh_compute.as_deref() else {
              return false;
          };
-@@ -5457,6 +5492,9 @@ impl State {
+@@ -5457,6 +5511,9 @@ impl State {
      /// Runs a mesh dispatch of `x` groups on the host (the title's mesh
      /// programs are one-dimensional).
      pub(crate) fn dispatch_mesh(&mut self, list: &HostList, x: u32) {
@@ -205,7 +244,7 @@ index f1014af83..1ce34bdc5 100644
          self.window = None;
          #[cfg(feature = "diagnostics")]
          self.trace("mesh", x, 0);
-@@ -6371,6 +6409,9 @@ impl State {
+@@ -6371,6 +6428,9 @@ impl State {
          base: i32,
          first_instance: u32,
      ) {
@@ -215,7 +254,7 @@ index f1014af83..1ce34bdc5 100644
          self.window = None;
          #[cfg(feature = "diagnostics")]
          self.trace("indexed", indices, first);
-@@ -6764,6 +6805,9 @@ impl State {
+@@ -6764,6 +6824,9 @@ impl State {
          arguments: u64,
          count: Option<u64>,
      ) -> bool {
@@ -225,22 +264,16 @@ index f1014af83..1ce34bdc5 100644
          // Why it does not run, if it does not: counted by the caller
          // (`crate::drops`, the row of indirect executions).
          crate::drops::begin();
-@@ -8465,3 +8509,5 @@ mod wait_tests {
+@@ -8465,3 +8528,5 @@ mod wait_tests {
          assert!(!state.waited);
      }
  }
 +
 +
 diff --git a/d3d12/crates/leonida-gpu/src/host.rs b/d3d12/crates/leonida-gpu/src/host.rs
-index 087b345a0..61234c926 100644
+index 087b345a0..13276f5b5 100644
 --- a/d3d12/crates/leonida-gpu/src/host.rs
 +++ b/d3d12/crates/leonida-gpu/src/host.rs
-@@ -1,4 +1,4 @@
--//! The host GPU: one D3D12 device and direct queue (decision 0007), and a
-+﻿//! The host GPU: one D3D12 device and direct queue (decision 0007), and a
- //! window to present on.
- //!
- //! shortcut: every submission is waited for, so CPU and GPU never overlap
 @@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
  use std::sync::{Mutex, OnceLock};
  
@@ -291,11 +324,72 @@ index 087b345a0..61234c926 100644
              // Whether a GPU hang ends the run or freezes the PC (#1054).
              crate::tdr::log();
          }
+@@ -10231,11 +10250,28 @@ impl HostList {
+     /// recording to recording), the batch's place in it and the state the
+     /// buffer is in. Every batch of a recording has a place of its own: the
+     /// executions before it may still read theirs.
++    fn batch_ring() -> u32 {
++        static RING: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
++        *RING.get_or_init(|| {
++            std::env::var("LEONIDA_BATCH_RING")
++                .ok()
++                .and_then(|v| v.trim().parse::<u32>().ok())
++                .unwrap_or(1)
++                .clamp(1, 8)
++        })
++    }
++
+     pub(crate) fn batch_place(&self) -> Option<(ID3D12Resource, u32, D3D12_RESOURCE_STATES)> {
+         use crate::indirect::batch::{JOBS, SLOT};
++        let ring = Self::batch_ring();
+         let mut args = self.batch_args.lock().unwrap_or_else(|e| e.into_inner());
+-        let (buffer, i) = ((args.1 / BATCHES) as usize, args.1 % BATCHES);
+-        if buffer == args.0.len() {
++        let n = args.1;
++        let per_group = BATCHES * ring;
++        let group = n / per_group;
++        let in_group = n % per_group;
++        let buffer = (group * ring + (in_group % ring)) as usize;
++        let i = in_group / ring;
++        while args.0.len() <= buffer {
+             args.0.push(take_batch_scratch()?);
+         }
+         args.1 += 1;
+@@ -10248,8 +10284,11 @@ impl HostList {
+     /// Before the list closes: the scratch buffers of the batched clamps go
+     /// back to the common state, where the next recording expects them.
+     fn batches_common(&self) {
++        let ring = Self::batch_ring();
+         let mut args = self.batch_args.lock().unwrap_or_else(|e| e.into_inner());
+-        let used = std::mem::take(&mut args.1).div_ceil(BATCHES) as usize;
++        let total = std::mem::take(&mut args.1);
++        let per_group = BATCHES * ring;
++        let used = (((total / per_group) * ring + (total % per_group).min(ring)) as usize).min(args.0.len());
+         let barriers: Vec<D3D12_RESOURCE_BARRIER> = args.0[..used]
+             .iter()
+             .map(|b| transition(b, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COMMON))
 diff --git a/d3d12/crates/leonida-gpu/src/indirect.rs b/d3d12/crates/leonida-gpu/src/indirect.rs
-index 2ba5eda57..726f5bf2d 100644
+index 2ba5eda57..836e509be 100644
 --- a/d3d12/crates/leonida-gpu/src/indirect.rs
 +++ b/d3d12/crates/leonida-gpu/src/indirect.rs
-@@ -892,18 +892,32 @@ pub(crate) fn open_batch(
+@@ -845,7 +845,15 @@ fn batch_clamp() -> Option<&'static Clamp> {
+     static CLAMP: std::sync::OnceLock<Option<Clamp>> = std::sync::OnceLock::new();
+     CLAMP
+         .get_or_init(|| {
+-            let made = host().ok_or_else(windows::core::Error::empty).and_then(|h| make_from(&h.device, batch::SOURCE));
++            let made = host().ok_or_else(windows::core::Error::empty).and_then(|h| {
++                let src = if std::env::var_os("LEONIDA_FAST_CLAMP").is_some_and(|v| v == "1") {
++                    tracing::info!("indirect batch clamp: fast shader (no budget atomics / no groupshared)");
++                    batch::SOURCE_FAST
++                } else {
++                    batch::SOURCE
++                };
++                make_from(&h.device, src)
++            });
+             match made {
+                 Ok(c) => Some(c),
+                 Err(e) => {
+@@ -892,18 +900,32 @@ pub(crate) fn open_batch(
          }
      }
      // (Timing experiments, each a switch of `LEONIDA_AB`: `batch::Wait`.)
@@ -339,13 +433,95 @@ index 2ba5eda57..726f5bf2d 100644
      };
      #[cfg(feature = "diagnostics")]
      crate::copystat::add(crate::copystat::C::IndirectBounded, 1);
+diff --git a/d3d12/crates/leonida-gpu/src/indirect/batch.rs b/d3d12/crates/leonida-gpu/src/indirect/batch.rs
+index 3b26a7c7c..a32a91258 100644
+--- a/d3d12/crates/leonida-gpu/src/indirect/batch.rs
++++ b/d3d12/crates/leonida-gpu/src/indirect/batch.rs
+@@ -29,6 +29,77 @@ pub(crate) const SOURCES: usize = 4;
+ /// as often still fits 32 bits.
+ pub(crate) const TIMES: u32 = 31;
+ 
++pub(crate) const SOURCE_FAST: &str = r#"
++#define RS "SRV(t0), SRV(t1), SRV(t2), SRV(t3), SRV(t4), UAV(u0), UAV(u1)"
++ByteAddressBuffer src0 : register(t0);
++ByteAddressBuffer src1 : register(t1);
++ByteAddressBuffer src2 : register(t2);
++ByteAddressBuffer src3 : register(t3);
++ByteAddressBuffer jobs : register(t4);
++RWByteAddressBuffer dst_args : register(u0);
++RWByteAddressBuffer budget : register(u1);
++static const uint GROUPS = 1u << 20;
++uint load(uint source, uint at) {
++    if (source == 0) return src0.Load(at);
++    if (source == 1) return src1.Load(at);
++    if (source == 2) return src2.Load(at);
++    return src3.Load(at);
++}
++[RootSignature(RS)]
++[numthreads(64, 1, 1)]
++void main(uint3 id : SV_DispatchThreadID) {
++    uint count = jobs.Load(0);
++    if (id.x >= count) return;
++    uint4 job = jobs.Load4(16 + id.x * 16);
++    uint src = job.x & 3;
++    uint kind = (job.x >> 4) & 15;
++    uint words = min((job.x >> 8) & 15, 5);
++    uint r0 = words > 0 ? load(src, job.y) : 0;
++    uint r1 = words > 1 ? load(src, job.y + 4) : 0;
++    uint r2 = words > 2 ? load(src, job.y + 8) : 0;
++    uint r3 = words > 3 ? load(src, job.y + 12) : 0;
++    uint r4 = words > 4 ? load(src, job.y + 16) : 0;
++    if (kind <= 1) {
++        if (r0 >= 1u << 23) {
++            r0 = 0;
++            r1 = 0;
++        }
++        r1 = min(r1, (1u << 26) / max(r0, 1u));
++    } else if (kind == 2) {
++        uint3 g = min(uint3(r0, r1, r2), uint3(r0 <= WIDEST ? WIDEST : 65535u, 65535u, 65535u));
++        if ((g.y != 0 && g.x > GROUPS / g.y) || (g.z != 0 && g.x * g.y > GROUPS / g.z)) {
++            g = uint3(0, 0, 0);
++        }
++        r0 = g.x; r1 = g.y; r2 = g.z;
++        if (job.w > 1) {
++            uint total = r0 * r1 * r2;
++            uint n = (total + job.w - 1) / job.w;
++            uint hx = min(n, 65535u);
++            uint hy = hx == 0 ? 1u : (n + hx - 1) / hx;
++            dst_args.Store3(job.z, uint3(r0, r1, total));
++            dst_args.Store3(job.z + 12, uint3(hx, hy, 1));
++            return;
++        }
++    } else {
++        if (r0 > 65535u) { r0 = 0; r1 = 0; r2 = 0; }
++        else { r1 = 1u; r2 = 1u; }
++    }
++    if (words == 3) {
++        dst_args.Store3(job.z, uint3(r0, r1, r2));
++    } else if (words == 4) {
++        dst_args.Store4(job.z, uint4(r0, r1, r2, r3));
++    } else if (words == 5) {
++        dst_args.Store4(job.z, uint4(r0, r1, r2, r3));
++        dst_args.Store(job.z + 16, r4);
++    } else {
++        for (uint w = 0; w < words; w++) {
++            uint v = w == 0 ? r0 : (w == 1 ? r1 : (w == 2 ? r2 : (w == 3 ? r3 : r4)));
++            dst_args.Store(job.z + w * 4, v);
++        }
++    }
++}
++"#;
++
+ pub(crate) const SOURCE: &str = r#"
+ #define RS "SRV(t0), SRV(t1), SRV(t2), SRV(t3), SRV(t4), UAV(u0), UAV(u1)"
+ ByteAddressBuffer src0 : register(t0);
 diff --git a/d3d12/crates/leonida-gpu/src/lib.rs b/d3d12/crates/leonida-gpu/src/lib.rs
 index 98aea158c..f7a0b374d 100644
 --- a/d3d12/crates/leonida-gpu/src/lib.rs
 +++ b/d3d12/crates/leonida-gpu/src/lib.rs
 @@ -1,4 +1,4 @@
 -//! D3D12.X on host D3D12.
-+﻿//! D3D12.X on host D3D12.
++´╗┐//! D3D12.X on host D3D12.
  //!
  //! D3D12.X records commands from code inlined into the title, which writes
  //! packets into the command list while its put pointer is below a limit and
@@ -696,10 +872,35 @@ index fcb95b2f8..0f187a8e5 100644
          e.interp = mode;
          let Eval::Weights { p0, i, j } = eval else {
 diff --git a/d3d12/crates/leonida-shader/src/emit/mesh_vs.rs b/d3d12/crates/leonida-shader/src/emit/mesh_vs.rs
-index a12e8b8b6..e5c90584c 100644
+index a12e8b8b6..f010af7a0 100644
 --- a/d3d12/crates/leonida-shader/src/emit/mesh_vs.rs
 +++ b/d3d12/crates/leonida-shader/src/emit/mesh_vs.rs
-@@ -72,6 +72,12 @@ fn build(
+@@ -9,19 +9,12 @@
+ //! header's arguments, which the groups wrote.)
+ //!
+ //! Vertex `id` of instance `g` is corner `id % 3` of primitive `id / 3` of
+-//! group `g`. A group past [`MeshOut::groups_cap`] had no slot of its own:
+-//! it draws nothing. A primitive the program culled, or
+-//! never wrote, has indices 0, 0, 0: a triangle of no area, as on the mesh
+-//! path. Every corner is its own vertex here, so a per-primitive output is
+-//! a vertex output with constant interpolation, the same at all three.
+-//!
+-//! The outputs are the mesh program's vertex outputs, register for
+-//! register, and its per-primitive outputs in the registers the pixel
+-//! shader reads them from (by semantic and index): a mesh pipeline's
+-//! per-primitive outputs have their own signature, which a vertex shader
+-//! has not.
++//! group `g`. A group past [`MeshOut::groups_cap`] or a culled/degenerate
++//! primitive (`i0 == i1`, `i1 == i2`, `i0 == i2`, including `(0, 0, 0)`)
++//! skips all vertex/primitive attribute loads and outputs NaN in SV_Position
++//! so the rasterizer discards it immediately without extra VRAM traffic.
+ 
+-use super::bitcode::{Attr, Bin, Term, V};
++use super::bitcode::{Attr, Bin, Term};
+ use super::container::SigElement;
+ use super::shader::{MeshOut, Shader};
+ use crate::ShaderError;
+@@ -72,6 +65,12 @@ fn build(
      let mut outputs = Vec::new();
      let mut sources = Vec::new();
      for (e, &at) in vertex.iter().zip(&layout.vertex_at) {
@@ -712,23 +913,134 @@ index a12e8b8b6..e5c90584c 100644
          outputs.push(SigElement {
              usage: (1 << e.cols) - 1,
              ..e.clone()
-@@ -173,20 +179,31 @@ fn build(
-     let vertex_at = s.m.bin(b, Bin::Mul, index, vstride);
-     let vertex_at = s.m.bin(b, Bin::Add, vertex_at, base);
- 
+@@ -81,9 +80,6 @@ fn build(
+     // A per-primitive output goes where the pixel shader reads it; one the
+     // pixel shader does not read is not drawn with.
+     for (p, &at) in primitive.iter().zip(&layout.primitive_at) {
+-        // A render-target or viewport index is the rasteriser's, read or not
+-        // (the translator refuses to export them as yet: `lower.rs`, "render-
+-        // target or viewport index exports").
+         if matches!(p.kind, 4 | 5) {
+             return Err(unsupported("a per-primitive render-target or viewport index"));
+         }
+@@ -126,89 +122,132 @@ fn build(
+     };
+     s.inputs = vec![system("SV_VertexID", 1, 0), system("SV_InstanceID", 2, 1)];
+     s.outputs = outputs;
++
+     let b = s.entry;
++    let load_idx = s.m.new_block();
++    let chk12 = s.m.new_block();
++    let chk02 = s.m.new_block();
++    let alive = s.m.new_block();
++    let dead = s.m.new_block();
++
+     let i32t = s.t.i32;
+     let k = |s: &mut Shader, v: u32| s.m.i32(v);
 +    let mesh_in = s.root_srv_handle(super::SLOT_MESH_IN);
 +    let undef_i32 = s.m.undef(i32t);
 +    let align_4 = k(&mut s, 4);
-     for (id, source) in sources.iter().enumerate() {
+ 
+-    // (vertex id, instance id) -> primitive, corner, group.
++    // Entry: load vertex/instance IDs and discard groups past the buffer cap early.
+     let input = |s: &mut Shader, n: u32| {
+         let args = [s.m.i32(n), s.m.i32(0), s.m.i8(0), s.m.undef(i32t)];
+         s.op(b, "loadInput.i32", Attr::ReadNone, i32t, 4, &args)
+     };
+     let (id, group) = (input(&mut s, 0), input(&mut s, 1));
+-    let three = k(&mut s, 3);
+-    let prim = s.m.bin(b, Bin::UDiv, id, three);
+-    let corner = s.m.bin(b, Bin::URem, id, three);
+-    // Slots 0 to cap - 1 are groups' own; slot cap is the sink every group
+-    // from cap on wrote to at once: an instance from cap on draws nothing
+-    // (and nothing reads the sink).
+     let cap = k(&mut s, layout.groups_cap());
+     let past = s.m.cmp(b, super::bitcode::pred::IUGE, group, cap);
+-    let group = s.op(b, "binary.i32", Attr::ReadNone, i32t, 40, &[group, cap]);
+-    s.m.tag(group, super::bitcode::Tag::Clamp);
++    s.m.terminate(b, Term::CondBr(past, dead, load_idx));
+ 
+-    // Byte offsets in the buffer.
++    // Load all 3 primitive indices in one vector read (mask = 7) and early-cull degenerate/culled triangles.
++    let three = k(&mut s, 3);
++    let prim = s.m.bin(load_idx, Bin::UDiv, id, three);
++    let corner = s.m.bin(load_idx, Bin::URem, id, three);
+     let slot = k(&mut s, layout.group_bytes());
+-    let base = s.m.bin(b, Bin::Mul, group, slot);
++    let base = s.m.bin(load_idx, Bin::Mul, group, slot);
+     let header = k(&mut s, super::shader::MESH_OUT_HEADER);
+-    let base = s.m.bin(b, Bin::Add, base, header);
++    let base = s.m.bin(load_idx, Bin::Add, base, header);
+     let (first, pstride) = (k(&mut s, layout.primitives_at()), k(&mut s, layout.primitive_stride));
+-    let prim_at = s.m.bin(b, Bin::Mul, prim, pstride);
+-    let prim_at = s.m.bin(b, Bin::Add, prim_at, first);
+-    let prim_at = s.m.bin(b, Bin::Add, prim_at, base);
+-    let four = k(&mut s, 4);
+-    let corner_at = s.m.bin(b, Bin::Mul, corner, four);
+-    let index_at = s.m.bin(b, Bin::Add, prim_at, corner_at);
+-    let index = load(&mut s, index_at);
+-    let zero = k(&mut s, 0);
+-    let index = s.m.select(b, past, zero, index);
+-    // An index past the vertices (none is written so) reads vertex 0.
++    let prim_at = s.m.bin(load_idx, Bin::Mul, prim, pstride);
++    let prim_at = s.m.bin(load_idx, Bin::Add, prim_at, first);
++    let prim_at = s.m.bin(load_idx, Bin::Add, prim_at, base);
++    let mask3 = s.m.i8(7);
++    let idx_vec = s.op(
++        load_idx,
++        "rawBufferLoad.f32",
++        Attr::ReadOnly,
++        s.t.res_ret,
++        139,
++        &[mesh_in, prim_at, undef_i32, mask3, align_4],
++    );
++    let f0 = s.m.extract(load_idx, idx_vec, 0);
++    let f1 = s.m.extract(load_idx, idx_vec, 1);
++    let f2 = s.m.extract(load_idx, idx_vec, 2);
++    let i0 = s.m.cast(load_idx, super::bitcode::Cast::Bitcast, f0, i32t);
++    let i1 = s.m.cast(load_idx, super::bitcode::Cast::Bitcast, f1, i32t);
++    let i2 = s.m.cast(load_idx, super::bitcode::Cast::Bitcast, f2, i32t);
++    let eq01 = s.m.cmp(load_idx, super::bitcode::pred::EQ, i0, i1);
++    s.m.terminate(load_idx, Term::CondBr(eq01, dead, chk12));
++
++    let eq12 = s.m.cmp(chk12, super::bitcode::pred::EQ, i1, i2);
++    s.m.terminate(chk12, Term::CondBr(eq12, dead, chk02));
++
++    let eq02 = s.m.cmp(chk02, super::bitcode::pred::EQ, i0, i2);
++    s.m.terminate(chk02, Term::CondBr(eq02, dead, alive));
++
++    // Alive triangle: select corner index and fetch only required vertex/primitive attributes as vec4.
++    let one = k(&mut s, 1);
++    let two = k(&mut s, 2);
++    let is1 = s.m.cmp(alive, super::bitcode::pred::EQ, corner, one);
++    let is2 = s.m.cmp(alive, super::bitcode::pred::EQ, corner, two);
++    let idx01 = s.m.select(alive, is1, i1, i0);
++    let index = s.m.select(alive, is2, i2, idx01);
+     let index = {
+         let last = k(&mut s, layout.max_vertices.saturating_sub(1));
+-        let v = s.op(b, "binary.i32", Attr::ReadNone, i32t, 40, &[index, last]);
++        let v = s.op(alive, "binary.i32", Attr::ReadNone, i32t, 40, &[index, last]);
+         s.m.tag(v, super::bitcode::Tag::Clamp);
+         v
+     };
+     let vstride = k(&mut s, layout.vertex_stride);
+-    let vertex_at = s.m.bin(b, Bin::Mul, index, vstride);
+-    let vertex_at = s.m.bin(b, Bin::Add, vertex_at, base);
++    let vertex_at = s.m.bin(alive, Bin::Mul, index, vstride);
++    let vertex_at = s.m.bin(alive, Bin::Add, vertex_at, base);
+ 
+-    for (id, source) in sources.iter().enumerate() {
++    for (out_id, source) in sources.iter().enumerate() {
          let (from, cols, float) = {
-             let e = &s.outputs[id];
+-            let e = &s.outputs[id];
++            let e = &s.outputs[out_id];
              (if source.primitive { prim_at } else { vertex_at }, e.cols, e.comp == 9)
          };
 +        let off = k(&mut s, source.at);
-+        let at = s.m.bin(b, Bin::Add, from, off);
++        let at = s.m.bin(alive, Bin::Add, from, off);
 +        let mask = s.m.i8((1u8 << cols) - 1);
 +        let vec = s.op(
-+            b,
++            alive,
 +            "rawBufferLoad.f32",
 +            Attr::ReadOnly,
 +            s.t.res_ret,
@@ -739,24 +1051,73 @@ index a12e8b8b6..e5c90584c 100644
 -            let off = k(&mut s, source.at + 4 * u32::from(col));
 -            let at = s.m.bin(b, Bin::Add, from, off);
 -            let bits = load(&mut s, at);
-+            let f = s.m.extract(b, vec, u32::from(col));
++            let f = s.m.extract(alive, vec, u32::from(col));
              let (name, value) = if float {
 -                let f32t = s.t.f32;
 -                ("storeOutput.f32", s.m.cast(b, super::bitcode::Cast::Bitcast, bits, f32t))
 +                ("storeOutput.f32", f)
              } else {
 -                ("storeOutput.i32", bits)
-+                ("storeOutput.i32", s.m.cast(b, super::bitcode::Cast::Bitcast, f, i32t))
++                ("storeOutput.i32", s.m.cast(alive, super::bitcode::Cast::Bitcast, f, i32t))
              };
-             let args = [k(&mut s, id as u32), k(&mut s, 0), s.m.i8(col), value];
-             s.op(b, name, Attr::NoUnwind, s.t.void, 5, &args);
+-            let args = [k(&mut s, id as u32), k(&mut s, 0), s.m.i8(col), value];
+-            s.op(b, name, Attr::NoUnwind, s.t.void, 5, &args);
++            let args = [k(&mut s, out_id as u32), k(&mut s, 0), s.m.i8(col), value];
++            s.op(alive, name, Attr::NoUnwind, s.t.void, 5, &args);
+         }
+     }
+-    s.m.terminate(b, Term::Ret);
+-    Ok(s.finish())
+-}
++    s.m.terminate(alive, Term::Ret);
+ 
+-/// The dword at byte `at` of [`super::SLOT_MESH_IN`], as an i32.
+-fn load(s: &mut Shader, at: V) -> V {
+-    let b = s.entry;
+-    let handle = s.root_srv_handle(super::SLOT_MESH_IN);
+-    let (undef, mask, align) = (s.m.undef(s.t.i32), s.m.i8(1), s.m.i32(4));
+-    let r = s.op(
+-        b,
+-        "rawBufferLoad.f32",
+-        Attr::ReadOnly,
+-        s.t.res_ret,
+-        139,
+-        &[handle, at, undef, mask, align],
+-    );
+-    let f = s.m.extract(b, r, 0);
+-    s.m.cast(b, super::bitcode::Cast::Bitcast, f, s.t.i32)
+-}
++    // Dead/culled triangle: emit NaN in SV_Position and zeros elsewhere with 0 attribute loads.
++    let nan = s.m.f32(0);
++    let zero_f = s.m.f32(0);
++    let zero_i = k(&mut s, 0);
++    for out_id in 0..s.outputs.len() {
++        let (cols, float, is_pos) = {
++            let e = &s.outputs[out_id];
++            (e.cols, e.comp == 9, e.kind == 3)
++        };
++        for col in 0..cols {
++            let (name, value) = if float {
++                ("storeOutput.f32", if is_pos { nan } else { zero_f })
++            } else {
++                ("storeOutput.i32", zero_i)
++            };
++            let args = [k(&mut s, out_id as u32), k(&mut s, 0), s.m.i8(col), value];
++            s.op(dead, name, Attr::NoUnwind, s.t.void, 5, &args);
++        }
++    }
++    s.m.terminate(dead, Term::Ret);
++
++    Ok(s.finish())
++}
+\ No newline at end of file
 diff --git a/d3d12/crates/leonida-shader/src/emit/shader.rs b/d3d12/crates/leonida-shader/src/emit/shader.rs
 index f7e14f1c8..0f86469e1 100644
 --- a/d3d12/crates/leonida-shader/src/emit/shader.rs
 +++ b/d3d12/crates/leonida-shader/src/emit/shader.rs
 @@ -1,4 +1,4 @@
 -//! A DXIL vertex, pixel, compute or mesh shader under construction: the module,
-+﻿//! A DXIL vertex, pixel, compute or mesh shader under construction: the module,
++´╗┐//! A DXIL vertex, pixel, compute or mesh shader under construction: the module,
  //! the `dx.op` declarations it calls, its signatures and bound resources,
  //! and the metadata and container that wrap it up (SM 6.6, validator 1.6).
  

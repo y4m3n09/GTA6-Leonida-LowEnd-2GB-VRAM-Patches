@@ -6,6 +6,22 @@
 
 ---
 
+## 🚀 ACTUALIZACIÓN #2 (11/12/2026) — 41 pruebas completadas: `-35.1 %` de tiempo GPU (`370.8 -> 240.5 ms`), nuevo récord de pico `8 FPS` (`127.3 ms`) y cierre del techo físico de la GTX 750 Ti (2 GB)
+
+Tras alcanzar las **41 pruebas documentadas** y realizar un nuevo perfilado GPU completo (`LEONIDA_GPU_TIMING=1`) en la misión del barco a mar abierto, hemos incorporado **4 mejoras adicionales** a `lowvram-maxwell-patches.diff` y `scripts/play-lowend.ps1` y dado por cerrada la optimización de software sobre esta tarjeta:
+
+1. **Descarte temprano (*early-cull*) de triángulos muertos en `mesh_vs.rs`**:
+   - Carga los 3 índices de la primitiva en una sola lectura vectorial (`mask = 7`) y descarta al instante grupos fuera de rango o triángulos degenerados/descartados `(0, 0, 0)` emitiendo `(0, 0, 0, 0)` en `SV_Position` con **0 lecturas de atributos de vértice/primitiva en VRAM**.
+2. **Shader de *clamp* sin atómicos ni `groupshared` (`LEONIDA_FAST_CLAMP=1` — `SOURCE_FAST` en `indirect/batch.rs` e `indirect.rs`)**:
+   - Elimina `groupshared`, `GroupMemoryBarrierWithGroupSync()`, las operaciones atómicas (`InterlockedAdd` / `InterlockedMax` / `InterlockedCompareExchange`) y las lecturas del buffer `budget` en `batch_clamp()`, conservando intactos los topes ALU de seguridad y la corrección `Y=1, Z=1` para el terreno.
+3. **Anillo round-robin `LEONIDA_BATCH_RING=4` (`host.rs`) y anillo de buffers de malla `LEONIDA_MESH_BUFFERS` (`draw.rs`)**:
+   - Intercala los bloques de *scratch* de `64 KiB` en `batch_place()` para evitar vaciados repetidos del pipeline al transicionar recursos en `clamp batch`.
+4. **Perfil final equilibrado en `scripts/play-lowend.ps1` (`0` crashes, nitidez + luz equilibrada)**:
+   - Añade `LEONIDA_BARRIER_MERGE=1` (elimina ~50 % de barreras UAV globales redundantes), `LEONIDA_SHARPEN=0.85`, `AF=4x`, `manualMipBias=0.5`, `texLodScale_Global=1.5`, luz ambiental suave (`LEONIDA_AMBIENT=0.8`, `LEONIDA_AMBIENT_FLOOR=1.2` para evitar siluetas negras a contraluz sin desbordar los `1.6 GB` de VRAM) y `LEONIDA_LAND_THREADS=4` + `LEONIDA_LAND_SKIP=1` + `LEONIDA_WIDE_MERGE=1`.
+   - **Impacto medido acumulado**: tiempo total de GPU recortado un **`-35.1 %`** (`370.8 ms -> 240.5 ms`, con `clamp batch` bajando `-44.8 %` de `169.89 ms` a `93.72 ms`), **nuevo récord de pico de `8 FPS` (`127.3 ms`)** en plano cercano, **`~3.4–4.4 FPS` estables** en mar abierto y **`0` crashes**.
+   - **Conclusión de hardware**: confirmamos que la CPU (`i7-6700K`) espera `184–262 ms` ociosa a la **GTX 750 Ti (2 GB, Maxwell 1, 1.3 TFLOPS, sin Mesh Shaders)**, alcanzando su techo físico real sin degradar el juego; saltos mayores requieren una GPU con Mesh Shaders y más VRAM.
+
+---
 ## 🚀 ACTUALIZACIÓN (10/12/2026) — Nuevo récord: `227.1 ms` (`4.40 FPS` de media) en mar abierto + 2 nuevas optimizaciones de Mesh Fallback
 
 Tras **34 pruebas documentadas** y un nuevo perfilado GPU (`LEONIDA_GPU_TIMING=1`) en la misión del barco a mar abierto con Jason y Cal, hemos añadido **3 mejoras clave** a `lowvram-maxwell-patches.diff` y `scripts/play-lowend.ps1`:
