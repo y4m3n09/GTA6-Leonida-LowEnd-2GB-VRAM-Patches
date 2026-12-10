@@ -65,7 +65,7 @@ if (-not $DryRun -and (Test-Path $xmlPath)) {
     Write-Host "Ultra-Potato settings.xml aplicado (rtDynamicShadows=false, ssro=0, lodScale=0.15, mipBias=1.0, gamma=65)." -ForegroundColor Green
 }
 
-$skipList = @('68cf7088c42fc83f')
+$skipList = @('68cf7088c42fc83f','cfd83392ec9ae408','34fb51b8a0312e82','cb90a66c7fe122aa','a64f464c720ebaed','4a1a6cda9de2974b','3592426e3e9142d8','14264103296aa43a','922e1d0ee1e19a85','8bbcbda6008eaa37')
 if ($Skip) {
     foreach ($h in ($Skip -split ',')) {
         $t = $h.Trim()
@@ -78,6 +78,7 @@ if ($Skip) {
 $more = @{
     LEONIDA_PANEL              = '1'
     LEONIDA_PROMPTS            = 'pc'
+    LEONIDA_MENU               = '1'
     LEONIDA_NO_BARYCENTRICS    = '1'
     LEONIDA_MAX_MESH_DRAWS     = '0'
     LEONIDA_OUTPUT_S           = '1280x720'
@@ -91,12 +92,13 @@ $more = @{
     LEONIDA_RT_RESOLVE         = '0'
     LEONIDA_ACTIVATE_RAYS      = '0'
     LEONIDA_SKIP_RT_SHADOW     = '1'
-    LEONIDA_AMBIENT            = '1.2'
+    LEONIDA_AMBIENT            = '0'
     LEONIDA_AMBIENT_FLOOR      = '1.8'
     LEONIDA_AMBIENT_SHADE      = '0.15,0.3'
     LEONIDA_AMBIENT_NEAR       = '1'
     LEONIDA_SKIP_PIPELINES     = ($skipList -join ',')
     LEONIDA_BATCH_WAIT_SOURCES = '1'
+    LEONIDA_BATCH_NO_WAIT      = '1'
     LEONIDA_WC_NO_BACK_ANY     = '1'
     LEONIDA_PIPELINE_WAIT_MS   = '0'
     LEONIDA_THIN_THREADS       = '4'
@@ -145,7 +147,7 @@ if (-not $DryRun) {
 $playScript = Join-Path $PSScriptRoot 'play-nvidia.ps1'
 & $playScript `
     -Exe "D:\GTA6_CYBERLEEK\GTA6.Xbox.v1.0.2.1-CYBERLEEK\game_scarlett_master.exe" `
-    -Build diag `
+    -Build ($(if ($Timing) { 'release' } else { 'diag' })) `
     -NoDlss `
     -NoSmoothMotion `
     -NoFrameGen `

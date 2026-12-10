@@ -292,20 +292,25 @@ index 087b345a0..61234c926 100644
              crate::tdr::log();
          }
 diff --git a/d3d12/crates/leonida-gpu/src/indirect.rs b/d3d12/crates/leonida-gpu/src/indirect.rs
-index 2ba5eda57..4bfb2f1da 100644
+index 2ba5eda57..726f5bf2d 100644
 --- a/d3d12/crates/leonida-gpu/src/indirect.rs
 +++ b/d3d12/crates/leonida-gpu/src/indirect.rs
-@@ -893,12 +893,24 @@ pub(crate) fn open_batch(
+@@ -892,18 +892,32 @@ pub(crate) fn open_batch(
+         }
      }
      // (Timing experiments, each a switch of `LEONIDA_AB`: `batch::Wait`.)
-     #[cfg(feature = "diagnostics")]
+-    #[cfg(feature = "diagnostics")]
 -    let wait = if crate::ab::pick("LEONIDA_EXP_BATCH_NO_WAIT") == Some(true) {
 -        batch::Wait::None
 -    } else if crate::ab::pick("LEONIDA_EXP_BATCH_WAIT_SOURCES") == Some(true) {
 -        batch::Wait::For(&read)
 -    } else {
 -        batch::Wait::All
-+    let wait = {
+-    };
+-    #[cfg(not(feature = "diagnostics"))]
+     let wait = {
+-        let _ = &read;
+-        batch::Wait::All
 +        static WAIT_MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
 +        let mode = *WAIT_MODE.get_or_init(|| {
 +            if std::env::var_os("LEONIDA_BATCH_NO_WAIT").is_some_and(|v| v == "1") {
@@ -316,16 +321,24 @@ index 2ba5eda57..4bfb2f1da 100644
 +                0
 +            }
 +        });
-+        if mode == 2 || crate::ab::pick("LEONIDA_EXP_BATCH_NO_WAIT") == Some(true) {
++        #[cfg(feature = "diagnostics")]
++        let ab_none = crate::ab::pick("LEONIDA_EXP_BATCH_NO_WAIT") == Some(true);
++        #[cfg(not(feature = "diagnostics"))]
++        let ab_none = false;
++        #[cfg(feature = "diagnostics")]
++        let ab_for = crate::ab::pick("LEONIDA_EXP_BATCH_WAIT_SOURCES") == Some(true);
++        #[cfg(not(feature = "diagnostics"))]
++        let ab_for = false;
++        if mode == 2 || ab_none {
 +            batch::Wait::None
-+        } else if mode == 1 || crate::ab::pick("LEONIDA_EXP_BATCH_WAIT_SOURCES") == Some(true) {
++        } else if mode == 1 || ab_for {
 +            batch::Wait::For(&read)
 +        } else {
 +            batch::Wait::All
 +        }
      };
-     #[cfg(not(feature = "diagnostics"))]
-     let wait = {
+     #[cfg(feature = "diagnostics")]
+     crate::copystat::add(crate::copystat::C::IndirectBounded, 1);
 diff --git a/d3d12/crates/leonida-gpu/src/lib.rs b/d3d12/crates/leonida-gpu/src/lib.rs
 index 98aea158c..f7a0b374d 100644
 --- a/d3d12/crates/leonida-gpu/src/lib.rs
@@ -350,6 +363,29 @@ index 98aea158c..f7a0b374d 100644
      writing as kernel_will_write,
  };
 +
+diff --git a/d3d12/crates/leonida-gpu/src/mesh_fallback.rs b/d3d12/crates/leonida-gpu/src/mesh_fallback.rs
+index ed19cc651..8e33b91aa 100644
+--- a/d3d12/crates/leonida-gpu/src/mesh_fallback.rs
++++ b/d3d12/crates/leonida-gpu/src/mesh_fallback.rs
+@@ -106,12 +106,12 @@ impl MeshRun<'_> {
+         unsafe {
+             let va = buffer.GetGPUVirtualAddress();
+             l.ResourceBarrier(&[transition(buffer, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST)]);
+-            let header = [self.max_primitives * 3, 0, 0, 0];
+-            let params: Vec<D3D12_WRITEBUFFERIMMEDIATE_PARAMETER> = header
+-                .iter()
+-                .enumerate()
+-                .map(|(k, &value)| D3D12_WRITEBUFFERIMMEDIATE_PARAMETER { Dest: va + 4 * k as u64, Value: value })
+-                .collect();
++            let params = [
++                D3D12_WRITEBUFFERIMMEDIATE_PARAMETER { Dest: va, Value: self.max_primitives * 3 },
++                D3D12_WRITEBUFFERIMMEDIATE_PARAMETER { Dest: va + 4, Value: 0 },
++                D3D12_WRITEBUFFERIMMEDIATE_PARAMETER { Dest: va + 8, Value: 0 },
++                D3D12_WRITEBUFFERIMMEDIATE_PARAMETER { Dest: va + 12, Value: 0 },
++            ];
+             l2.WriteBufferImmediate(params.len() as u32, params.as_ptr(), None);
+             l.ResourceBarrier(&[transition(buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)]);
+             l.SetComputeRootUnorderedAccessView(self.out_param, va);
 diff --git a/d3d12/crates/leonida-gpu/src/pipeline.rs b/d3d12/crates/leonida-gpu/src/pipeline.rs
 index 05034542d..2fdc84b3b 100644
 --- a/d3d12/crates/leonida-gpu/src/pipeline.rs
@@ -659,6 +695,61 @@ index fcb95b2f8..0f187a8e5 100644
          }
          e.interp = mode;
          let Eval::Weights { p0, i, j } = eval else {
+diff --git a/d3d12/crates/leonida-shader/src/emit/mesh_vs.rs b/d3d12/crates/leonida-shader/src/emit/mesh_vs.rs
+index a12e8b8b6..e5c90584c 100644
+--- a/d3d12/crates/leonida-shader/src/emit/mesh_vs.rs
++++ b/d3d12/crates/leonida-shader/src/emit/mesh_vs.rs
+@@ -72,6 +72,12 @@ fn build(
+     let mut outputs = Vec::new();
+     let mut sources = Vec::new();
+     for (e, &at) in vertex.iter().zip(&layout.vertex_at) {
++        // Keep system values (e.g. SV_Position) and vertex outputs actually read by the pixel shader.
++        let used = e.kind != 0
++            || ps_inputs.iter().any(|p| p.name.eq_ignore_ascii_case(&e.name) && p.index == e.index);
++        if !used {
++            continue;
++        }
+         outputs.push(SigElement {
+             usage: (1 << e.cols) - 1,
+             ..e.clone()
+@@ -173,20 +179,31 @@ fn build(
+     let vertex_at = s.m.bin(b, Bin::Mul, index, vstride);
+     let vertex_at = s.m.bin(b, Bin::Add, vertex_at, base);
+ 
++    let mesh_in = s.root_srv_handle(super::SLOT_MESH_IN);
++    let undef_i32 = s.m.undef(i32t);
++    let align_4 = k(&mut s, 4);
+     for (id, source) in sources.iter().enumerate() {
+         let (from, cols, float) = {
+             let e = &s.outputs[id];
+             (if source.primitive { prim_at } else { vertex_at }, e.cols, e.comp == 9)
+         };
++        let off = k(&mut s, source.at);
++        let at = s.m.bin(b, Bin::Add, from, off);
++        let mask = s.m.i8((1u8 << cols) - 1);
++        let vec = s.op(
++            b,
++            "rawBufferLoad.f32",
++            Attr::ReadOnly,
++            s.t.res_ret,
++            139,
++            &[mesh_in, at, undef_i32, mask, align_4],
++        );
+         for col in 0..cols {
+-            let off = k(&mut s, source.at + 4 * u32::from(col));
+-            let at = s.m.bin(b, Bin::Add, from, off);
+-            let bits = load(&mut s, at);
++            let f = s.m.extract(b, vec, u32::from(col));
+             let (name, value) = if float {
+-                let f32t = s.t.f32;
+-                ("storeOutput.f32", s.m.cast(b, super::bitcode::Cast::Bitcast, bits, f32t))
++                ("storeOutput.f32", f)
+             } else {
+-                ("storeOutput.i32", bits)
++                ("storeOutput.i32", s.m.cast(b, super::bitcode::Cast::Bitcast, f, i32t))
+             };
+             let args = [k(&mut s, id as u32), k(&mut s, 0), s.m.i8(col), value];
+             s.op(b, name, Attr::NoUnwind, s.t.void, 5, &args);
 diff --git a/d3d12/crates/leonida-shader/src/emit/shader.rs b/d3d12/crates/leonida-shader/src/emit/shader.rs
 index f7e14f1c8..0f86469e1 100644
 --- a/d3d12/crates/leonida-shader/src/emit/shader.rs
