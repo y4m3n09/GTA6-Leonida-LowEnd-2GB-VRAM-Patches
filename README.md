@@ -6,6 +6,24 @@
 
 ---
 
+## 🚀 ACTUALIZACIÓN (10/12/2026) — Nuevo récord: `227.1 ms` (`4.40 FPS` de media) en mar abierto + 2 nuevas optimizaciones de Mesh Fallback
+
+Tras **34 pruebas documentadas** y un nuevo perfilado GPU (`LEONIDA_GPU_TIMING=1`) en la misión del barco a mar abierto con Jason y Cal, hemos añadido **3 mejoras clave** a `lowvram-maxwell-patches.diff` y `scripts/play-lowend.ps1`:
+
+1. **Vectorización `vec4` y recorte de atributos en `mesh_vs.rs`**:
+   - Reemplaza las cargas escalares (`mask = 1`) por cargas vectoriales `rawBufferLoad.f32` (`mask = (1 << cols) - 1`), reduciendo **4× las lecturas de VRAM por atributo `vec4`** y omitiendo salidas de vértice que el Pixel Shader no lee.
+   - **Impacto medido**: `-47.3 ms/frame` (+19.2 %) en la misión del barco (`293.5 ms -> 246.2 ms`).
+2. **Eliminación de reserva en heap en `mesh_fallback.rs`**:
+   - Sustituido `Vec<D3D12_WRITEBUFFERIMMEDIATE_PARAMETER>` en `indirect()` por un array fijo en stack `[_; 4]` en cada draw indirecto de malla.
+3. **Activación real de `LEONIDA_BATCH_NO_WAIT=1` en perfil `play` ThinLTO (`indirect.rs`)**:
+   - Corregido el `#[cfg(feature = "diagnostics")]` que desactivaba `LEONIDA_BATCH_WAIT_SOURCES` / `LEONIDA_BATCH_NO_WAIT` en `play`.
+   - **Impacto medido**: `-38.8 ms/frame` (+14.3 %, `310.9 ms -> 272.1 ms`) sobre los `169.89 ms` de `clamp batch`.
+4. **Preset récord en `play-lowend.ps1`**:
+   - Incluye por defecto los **9 compute shaders pesados seguros** saltados + `LEONIDA_BATCH_NO_WAIT=1` + `LEONIDA_AMBIENT=0` (exteriores a plena luz del día) + **controles de PC (`LEONIDA_PROMPTS=pc`)** + **mod menu `F4` (`LEONIDA_MENU=1`)**.
+   - **Nuevo récord histórico de mediana global**: **`227.1 ms` (`~4.40 FPS`, picos de `5–7.3 FPS`, `0` crashes)** en mar abierto.
+   - **Pull Requests oficiales enviados a `leonida/mandy`**: `#3662` y `#3663`.
+---
+
 ## 🖥️ Hardware de pruebas
 
 - **GPU**: NVIDIA GeForce **GTX 750 Ti 2 GB** (Maxwell 1 / GM107, 2014, `D3D_FEATURE_LEVEL_11_0`, sin Mesh Shaders por hardware, sin `SV_Barycentrics`, sin Ray Tracing, ~`1541 MB` de VRAM usable).
